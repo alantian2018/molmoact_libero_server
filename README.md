@@ -576,3 +576,4 @@ For questions, collaborations, or support, please contact with:
 ```
 
 Found a bug or have a feature request? Please open a [GitHub issue](https://github.com/allenai/MolmoAct/issues).
+# molmoact_libero_server
