@@ -1,3 +1,8 @@
+#
+#export VLLM_WORKER_MULTIPROC_METHOD=spawn
+import os
+os.environ["VLLM_WORKER_MULTIPROC_METHOD"] = "spawn"
+
 import argparse
 from collections import defaultdict
 import numpy as np
@@ -108,6 +113,63 @@ def scale_pt(self, pt, w, h):
     return (int(round(x / 255.0 * (w - 1))),
             int(round(y / 255.0 * (h - 1))))
     
+def preprocesses_obs(obs, resize_size):
+    img  = get_libero_image(obs, resize_size)
+    wrist_img = get_libero_wrist_image(obs, resize_size)
+    image = Image.fromarray(img)
+    wrist = Image.fromarray(wrist_img)
+    image = center_crop_image(image)
+    wrist = center_crop_image(wrist)
+    imgs = [image, wrist]
+    return imgs
+
+def build_inputs(obs, language_instruction, resize_size, processor):
+    imgs = preprocesses_obs(obs, resize_size)
+    prompt = (
+        f"The task is {language_instruction}. "
+        "What is the action that the robot should take. "
+        f"To figure out the action that the robot should take to {language_instruction}, "
+        "let's think through it step by step. "
+        "First, what is the depth map for the first image? "
+        "Second, what is the trajectory of the end effector in the first image? "
+        "Based on the depth map of the first image and the trajectory of the end effector in the first image, "
+        "along with other images from different camera views as additional information, "
+        "what is the action that the robot should take?"
+    )
+
+    text = processor.apply_chat_template(
+        [
+            {
+                "role": "user",
+                "content": [dict(type="text", text=prompt)]
+            }
+        ], 
+        tokenize=False, 
+        add_generation_prompt=True,
+    )
+    inputs = [
+        {
+            "prompt": text,
+            "multi_modal_data": {
+                "image": [imgs]
+            },
+        },
+    ]
+    return inputs
+    
+def get_actions(inputs, model, sampling_params, parser, unnorm_key):
+    outputs = model.generate(inputs, sampling_params=sampling_params)
+    generated_text = outputs[0].outputs[0].text
+    # print the generated text
+
+
+    depth = parser.parse_depth(generated_text)
+
+    trace = parser.parse_trace(generated_text)
+
+    action = parser.parse_action(generated_text, unnorm_key=unnorm_key)
+
+    return action, depth, trace
 
 def step(img, wrist_img, language_instruction, model, processor, sampling_params, parser, unnorm_key):
     """
@@ -179,8 +241,6 @@ def step(img, wrist_img, language_instruction, model, processor, sampling_params
     ):
         raise ValueError("parse_action produced no action (None/empty).")
     annotated = np.array(img.copy())
-
-
 
     return action, annotated, trace
 
@@ -348,18 +408,38 @@ def eval_libero(args, processor, model, sampling_params, parser, task_suite_name
 
 
 
+# Mapping from task name to checkpoint
+TASK_TO_CHECKPOINT = {
+    "spatial": "allenai/MolmoAct-7B-D-LIBERO-Spatial-0812",
+    "object": "allenai/MolmoAct-7B-D-LIBERO-Object-0812",
+    "goal": "allenai/MolmoAct-7B-D-LIBERO-Goal-0812",
+    "10": "allenai/MolmoAct-7B-D-LIBERO-10-0812",  # if available
+    "90": "allenai/MolmoAct-7B-D-LIBERO-90-0812",  # if available
+}
+
 def parse_args():
     p = argparse.ArgumentParser()
-    p.add_argument("--task",     type=str, required=True)
+    p.add_argument("--task",     type=str, required=True,
+                   choices=["spatial", "object", "goal", "10", "90"],
+                   help="Task type: spatial, object, goal, 10, or 90")
     p.add_argument("--task_id",  type=int, required=False, default=None, 
                    help="Specific task ID (0-9). If not provided, will run all task IDs 0-9 for the specified task type.")
-    p.add_argument("--checkpoint", type=str, required=True)
+    p.add_argument("--checkpoint", type=str, required=False, default=None,
+                   help="Model checkpoint path. If not provided, will use default checkpoint for the specified task.")
     return p.parse_args()
 
 def main():
     args = parse_args()
     task_suite_name = f"libero_{args.task}"
-    ckpt       = args.checkpoint
+    
+    # Auto-select checkpoint if not provided
+    if args.checkpoint is None:
+        if args.task not in TASK_TO_CHECKPOINT:
+            raise ValueError(f"No default checkpoint for task '{args.task}'. Available tasks: {list(TASK_TO_CHECKPOINT.keys())}")
+        ckpt = TASK_TO_CHECKPOINT[args.task]
+        print(f"Using default checkpoint for task '{args.task}': {ckpt}")
+    else:
+        ckpt = args.checkpoint
     seed = 7
 
     set_seed_everywhere(seed)

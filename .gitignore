@@ -19,7 +19,7 @@ pip-wheel-metadata/
 pyrightconfig.json
 .ruff.toml
 
-
+rollouts/
 # jupyter notebooks
 
 .ipynb_checkpoints

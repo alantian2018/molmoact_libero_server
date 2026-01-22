@@ -351,18 +351,38 @@ def eval_libero(args, processor, model, task_suite_name, checkpoint, seed, model
 
 
 
+# Mapping from task name to checkpoint
+TASK_TO_CHECKPOINT = {
+    "spatial": "allenai/MolmoAct-7B-D-LIBERO-Spatial-0812",
+    "object": "allenai/MolmoAct-7B-D-LIBERO-Object-0812",
+    "goal": "allenai/MolmoAct-7B-D-LIBERO-Goal-0812",
+    "10": "allenai/MolmoAct-7B-D-LIBERO-10-0812",  # if available
+    "90": "allenai/MolmoAct-7B-D-LIBERO-90-0812",  # if available
+}
+
 def parse_args():
     p = argparse.ArgumentParser()
-    p.add_argument("--task",     type=str, required=True)
+    p.add_argument("--task",     type=str, required=True,
+                   choices=["spatial", "object", "goal", "10", "90"],
+                   help="Task type: spatial, object, goal, 10, or 90")
     p.add_argument("--task_id",  type=int, required=False, default=None, 
                    help="Specific task ID (0-9). If not provided, will run all task IDs 0-9 for the specified task type.")
-    p.add_argument("--checkpoint", type=str, required=True)
+    p.add_argument("--checkpoint", type=str, required=False, default=None,
+                   help="Model checkpoint path. If not provided, will use default checkpoint for the specified task.")
     return p.parse_args()
 
 def main():
     args = parse_args()
     task_suite_name = f"libero_{args.task}"
-    ckpt       = args.checkpoint
+    
+    # Auto-select checkpoint if not provided
+    if args.checkpoint is None:
+        if args.task not in TASK_TO_CHECKPOINT:
+            raise ValueError(f"No default checkpoint for task '{args.task}'. Available tasks: {list(TASK_TO_CHECKPOINT.keys())}")
+        ckpt = TASK_TO_CHECKPOINT[args.task]
+        print(f"Using default checkpoint for task '{args.task}': {ckpt}")
+    else:
+        ckpt = args.checkpoint
     seed = 7
 
     set_seed_everywhere(seed)
